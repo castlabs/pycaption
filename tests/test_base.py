@@ -94,7 +94,7 @@ class TestCaptionSetRemoveStyling:
         ]
 
 
-class TestCaptionSetSaneStartTimesAndGap:
+class TestCaptionSetEnforceMinGap:
     @staticmethod
     def _caption_set(*timings_ms):
         captions = [
@@ -110,7 +110,7 @@ class TestCaptionSetSaneStartTimesAndGap:
     def test_overlapping_touching_and_close_captions_are_moved(self):
         caption_set = self._caption_set((0, 1000), (900, 2000), (2000, 3000), (3001, 4000))
 
-        result = caption_set.make_sure_of_sane_start_times_and_gap(min_sub_gap_ms=84)
+        result = caption_set.enforce_min_gap(min_sub_gap_ms=84)
 
         assert result["moved"] == 3
         assert self._timings_ms(caption_set) == [(0, 1000), (1084, 2000), (2084, 3000), (3084, 4000)]
@@ -118,7 +118,7 @@ class TestCaptionSetSaneStartTimesAndGap:
     def test_gap_of_exactly_min_sub_gap_is_kept(self):
         caption_set = self._caption_set((0, 1000), (1083, 2000), (2084, 3000))
 
-        result = caption_set.make_sure_of_sane_start_times_and_gap(min_sub_gap_ms=84)
+        result = caption_set.enforce_min_gap(min_sub_gap_ms=84)
 
         assert result["moved"] == 1
         assert self._timings_ms(caption_set) == [(0, 1000), (1084, 2000), (2084, 3000)]
@@ -127,14 +127,14 @@ class TestCaptionSetSaneStartTimesAndGap:
         # a sign shown over two lines of dialogue
         caption_set = self._caption_set((1000, 9000), (2000, 4000), (4001, 6000), (9001, 11000))
 
-        caption_set.make_sure_of_sane_start_times_and_gap(min_sub_gap_ms=84)
+        caption_set.enforce_min_gap(min_sub_gap_ms=84)
 
         assert self._timings_ms(caption_set) == [(1000, 9000), (2000, 4000), (4084, 6000), (9084, 11000)]
 
     def test_previous_caption_is_trimmed_when_caption_is_too_short_to_move(self):
         caption_set = self._caption_set((0, 1000), (1001, 1050))
 
-        result = caption_set.make_sure_of_sane_start_times_and_gap(min_sub_gap_ms=84)
+        result = caption_set.enforce_min_gap(min_sub_gap_ms=84)
 
         assert result["trimmed"] == 1
         assert self._timings_ms(caption_set) == [(0, 917), (1001, 1050)]
@@ -142,7 +142,7 @@ class TestCaptionSetSaneStartTimesAndGap:
     def test_short_captions_split_the_missing_gap(self):
         caption_set = self._caption_set((0, 100), (101, 200))
 
-        result = caption_set.make_sure_of_sane_start_times_and_gap(min_sub_gap_ms=84)
+        result = caption_set.enforce_min_gap(min_sub_gap_ms=84)
 
         assert result["split"] == 1
         assert self._timings_ms(caption_set) == [(0, 58), (142, 200)]
@@ -150,7 +150,7 @@ class TestCaptionSetSaneStartTimesAndGap:
     def test_unresolvable_gap_is_reported_and_left_unchanged(self):
         caption_set = self._caption_set((0, 30), (31, 60))
 
-        result = caption_set.make_sure_of_sane_start_times_and_gap(min_sub_gap_ms=84)
+        result = caption_set.enforce_min_gap(min_sub_gap_ms=84)
 
         assert result["unresolved"] == [caption_set.get_captions("en")[1]]
         assert self._timings_ms(caption_set) == [(0, 30), (31, 60)]
@@ -158,7 +158,17 @@ class TestCaptionSetSaneStartTimesAndGap:
     def test_captions_with_same_start_are_moved_together(self):
         caption_set = self._caption_set((0, 1000), (1001, 2000), (1001, 3000))
 
-        result = caption_set.make_sure_of_sane_start_times_and_gap(min_sub_gap_ms=84)
+        result = caption_set.enforce_min_gap(min_sub_gap_ms=84)
 
         assert result["moved"] == 1
         assert self._timings_ms(caption_set) == [(0, 1000), (1084, 2000), (1084, 3000)]
+
+    def test_sane_start_times_only_fixes_overlapping_and_touching_captions(self):
+        # make_sure_of_sane_start_times_and_gap is what SCC input relies on: its output must not change
+        caption_set = self._caption_set((0, 1000), (900, 2000), (2000, 3000), (3001, 4000), (5000, 9000), (6000, 7000))
+
+        caption_set.make_sure_of_sane_start_times_and_gap()
+
+        assert self._timings_ms(caption_set) == [
+            (0, 1000), (1250, 2000), (2250, 3000), (3001, 4000), (5000, 9000), (7000, 7000)
+        ]

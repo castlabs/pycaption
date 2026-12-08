@@ -493,6 +493,32 @@ class CaptionSet:
         """
         Makes sure that the start of a caption is not identical to end of the previous one
         and that there is a minimum gap between captions.
+        Only overlapping or touching captions are corrected; see enforce_min_gap for a stricter check.
+        :param min_sub_gap_ms: minimum gap in milliseconds that should be between captions
+        """
+        for lang in self.get_languages():
+            _captions = self.get_captions(lang)
+            _captions_by_start = self._group_captions_by_start_time(_captions)
+
+            for i, caps in enumerate(_captions_by_start):
+                # skip the first caption, as it has no previous caption to compare to
+                if i == 0:
+                    continue
+
+                prev_caption_end = _captions_by_start[i - 1][0].end
+                curr_caption_start = caps[0].start
+                curr_caption_end = caps[0].end
+
+                if curr_caption_start < prev_caption_end:
+                    for c in caps:
+                        c.start = min(prev_caption_end + (min_sub_gap_ms * 1000), c.end)
+                elif curr_caption_start == prev_caption_end:
+                    for c in caps:
+                        c.start = min(prev_caption_end + (min_sub_gap_ms * 1000), curr_caption_end)
+
+    def enforce_min_gap(self, min_sub_gap_ms):
+        """
+        Makes sure that there is a minimum gap between captions.
 
         A caption is corrected when an earlier caption ends less than min_sub_gap_ms before it
         starts, or overlaps it for less than half of its duration. Longer overlaps are treated as
