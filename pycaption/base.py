@@ -493,6 +493,7 @@ class CaptionSet:
         """
         Makes sure that the start of a caption is not identical to end of the previous one
         and that there is a minimum gap between captions.
+        Only overlapping or touching captions are corrected; see enforce_min_gap for a stricter check.
         :param min_sub_gap_ms: minimum gap in milliseconds that should be between captions
         """
         for lang in self.get_languages():
@@ -514,6 +515,75 @@ class CaptionSet:
                 elif curr_caption_start == prev_caption_end:
                     for c in caps:
                         c.start = min(prev_caption_end + (min_sub_gap_ms * 1000), curr_caption_end)
+
+    def enforce_min_gap(self, min_sub_gap_ms):
+        """
+        Makes sure that there is a minimum gap between captions.
+
+        A caption is corrected when an earlier caption ends less than min_sub_gap_ms before it
+        starts, or overlaps it for less than half of its duration. Longer overlaps are treated as
+        intentional (e.g. a sign shown over dialogue) and left alone.
+
+        No caption is made shorter than min_sub_gap_ms by the correction. In order of preference:
+        1. the caption starts min_sub_gap_ms after the previous one ends ("moved")
+        2. the previous caption ends min_sub_gap_ms before this one starts ("trimmed")
+        3. both are adjusted by half of the missing gap ("split"), if both keep a positive duration
+        Otherwise the timings are left unchanged and the caption is reported as "unresolved".
+
+        Captions sharing a start time (e.g. two lines of the same subtitle) are corrected together.
+
+        :param min_sub_gap_ms: minimum gap in milliseconds that should be between captions
+        :return: dict with the number of "moved", "trimmed" and "split" corrections and the list
+            of "unresolved" captions
+        """
+        min_gap = min_sub_gap_ms * 1000
+        result = {"moved": 0, "trimmed": 0, "split": 0, "unresolved": []}
+
+        for lang in self.get_languages():
+            captions_by_start = OrderedDict()
+            for caption in self.get_captions(lang):
+                captions_by_start.setdefault(caption.start, []).append(caption)
+
+            # earlier captions that may still end too close to a later start
+            active = []
+            for start in sorted(captions_by_start):
+                caps = captions_by_start[start]
+                active = [p for p in active if p.end > start - min_gap]
+                max_overlap = max(min_gap, (min(c.end for c in caps) - start) / 2)
+                close = [p for p in active if p.end - start < max_overlap]
+                if close:
+                    self._ensure_gap(close, caps, min_gap, result)
+                active.extend(caps)
+
+        return result
+
+    @staticmethod
+    def _ensure_gap(previous, caps, min_gap, result):
+        """Makes sure caps start at least min_gap after all the previous captions end."""
+        start = caps[0].start
+        end = min(c.end for c in caps)
+        prev_end = max(p.end for p in previous)
+        prev_start = max(p.start for p in previous)
+
+        def apply(new_start, new_prev_end):
+            for c in caps:
+                c.start = new_start
+            for p in previous:
+                p.end = min(p.end, new_prev_end)
+
+        if end - (prev_end + min_gap) >= min_gap:
+            apply(prev_end + min_gap, prev_end)
+            result["moved"] += 1
+        elif (start - min_gap) - prev_start >= min_gap:
+            apply(start, start - min_gap)
+            result["trimmed"] += 1
+        else:
+            new_start = start + (prev_end + min_gap - start) // 2
+            if new_start < end and new_start - min_gap > prev_start:
+                apply(new_start, new_start - min_gap)
+                result["split"] += 1
+            else:
+                result["unresolved"].append(caps[0])
 
     def merge_captions(self, merge_layout_info=False):
         """
